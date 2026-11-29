@@ -1,10 +1,14 @@
+import threading
+from concurrent.futures import ThreadPoolExecutor
 from unittest.mock import Mock
 
 import pytest
 from fastapi.testclient import TestClient
 
 from mofang.api.app import create_app
+from mofang.api.routes import benchmarks as benchmark_routes
 from mofang.api.schemas import BenchmarkCreate
+from mofang.cube.solver import RubikTwoPhaseClient, SolverError
 from mofang.cube.table2x2 import Table2x2Solver, build_table
 from mofang.store.db import Database
 
@@ -80,6 +84,33 @@ def test_duplicate_benchmark_returns_conflict(tmp_path) -> None:
         assert second.json()["detail"]["id"].startswith("demo-2x2-3-")
 
 
+def test_concurrent_duplicate_creation_returns_one_created_and_one_conflict(
+    tmp_path, monkeypatch
+) -> None:
+    client = make_client(tmp_path)
+    barrier = threading.Barrier(2)
+    original_save = benchmark_routes.save_benchmark
+
+    def synchronized_save(*args, **kwargs):
+        barrier.wait(timeout=5)
+        return original_save(*args, **kwargs)
+
+    monkeypatch.setattr(benchmark_routes, "save_benchmark", synchronized_save)
+    with client:
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            responses = list(
+                pool.map(
+                    lambda _: client.post("/api/benchmarks", json=band_payload()),
+                    range(2),
+                )
+            )
+
+    assert sorted(response.status_code for response in responses) == [201, 409]
+    conflict = next(response for response in responses if response.status_code == 409)
+    assert conflict.json()["detail"]["id"].startswith("demo-2x2-3-")
+    assert len(client.get("/api/benchmarks").json()) == 1
+
+
 def test_same_name_seed_with_different_band_config_is_allowed(tmp_path) -> None:
     client = make_client(tmp_path)
     with client:
@@ -103,6 +134,36 @@ def test_band_shortfall_does_not_save_benchmark(tmp_path) -> None:
         assert response.status_code == 400
         assert "challenge" in response.json()["detail"]
         assert client.get("/api/benchmarks").json() == []
+
+
+def test_unavailable_3x3_solver_fails_fast_with_setup_guidance(
+    tmp_path,
+) -> None:
+    class UnavailableSolver(RubikTwoPhaseClient):
+        def __init__(self) -> None:
+            super().__init__()
+            self.distance_calls = 0
+
+        def solve(self, state) -> list[str]:
+            self.distance_calls += 1
+            raise SolverError(
+                "3x3 tables missing: twophase/phase1_prun; "
+                "run scripts/build_3x3_tables.py from the project root"
+            )
+
+    solver = UnavailableSolver()
+    client = make_client(tmp_path, solver_factory=lambda cube: solver)
+    with client:
+        response = client.post(
+            "/api/benchmarks",
+            json=band_payload(cube="3x3", solver="rubik"),
+        )
+
+    assert response.status_code == 400
+    assert "3x3 tables missing" in response.json()["detail"]
+    assert "scripts/build_3x3_tables.py" in response.json()["detail"]
+    assert solver.distance_calls == 1
+    assert client.get("/api/benchmarks").json() == []
 
 
 def test_legacy_create_payload_is_rejected(tmp_path) -> None:

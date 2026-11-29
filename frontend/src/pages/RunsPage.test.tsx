@@ -372,7 +372,7 @@ describe('RunsView 勾选对比', () => {
     expect(remove).not.toHaveBeenCalled()
   })
 
-  it('keeps deletion open for a surviving Run and submits only its ID', async () => {
+  it('closes bulk deletion when a selected Run disappears instead of downgrading', async () => {
     const user = userEvent.setup()
     const remove = vi.spyOn(api.runs, 'remove').mockResolvedValue({ deleted: 1 })
     const gone = makeRun('gone')
@@ -384,15 +384,10 @@ describe('RunsView 勾选对比', () => {
     await user.click(screen.getByRole('button', { name: '批量删除' }))
     rerenderView({ runs: [survivor] })
 
-    expect(screen.getByRole('dialog')).toBeInTheDocument()
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
     expect(screen.getByTestId('runs-selected')).toHaveTextContent('已选 1')
     expect(screen.getByLabelText('选择 survivor')).toBeChecked()
-    await user.click(screen.getByRole('button', { name: '确认删除' }))
-
-    await waitFor(() => {
-      expect(remove).toHaveBeenCalledWith(['survivor'])
-      expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
-    })
+    expect(remove).not.toHaveBeenCalled()
   })
 
   it('keeps the dialog and selection when deletion fails', async () => {

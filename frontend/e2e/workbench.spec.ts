@@ -1,5 +1,35 @@
 import { expect, test } from '@playwright/test'
 
+test('standard preset creates twelve tasks across four bands', async ({
+  page,
+}) => {
+  await page.goto('/benchmarks')
+  await page.getByRole('button', { name: /标准评测/ }).click()
+  await expect(page.getByLabel('名称')).toHaveValue('2x2 标准评测')
+  await page.getByLabel('名称').fill('e2e-standard')
+  await page.getByLabel('seed').fill('104')
+  await page.getByRole('button', { name: '生成基准集' }).click()
+  await expect(page).toHaveURL(/\/benchmarks\/e2e-standard-2x2-104-/, {
+    timeout: 15_000,
+  })
+  await expect(page.getByTestId('benchmark-task-row')).toHaveCount(12)
+
+  const benchmarkId = decodeURIComponent(
+    new URL(page.url()).pathname.split('/').at(-1) ?? '',
+  )
+  const benchmark = await page.evaluate(async (id) => {
+    const response = await fetch(`/api/benchmarks/${encodeURIComponent(id)}`)
+    if (!response.ok) throw new Error(`benchmark detail HTTP ${response.status}`)
+    return response.json() as Promise<{ tasks: Array<{ bin: string }> }>
+  }, benchmarkId)
+  const counts = benchmark.tasks.reduce<Record<string, number>>((acc, task) => {
+    acc[task.bin] = (acc[task.bin] ?? 0) + 1
+    return acc
+  }, {})
+  expect(Object.keys(counts)).toHaveLength(4)
+  expect(Object.values(counts)).toEqual([3, 3, 3, 3])
+})
+
 test('provider → benchmark → live run → result → replay', async ({
   page,
 }) => {
@@ -270,9 +300,54 @@ test('provider → benchmark → live run → result → replay', async ({
     `/runs/${encodeURIComponent(runId)}`,
   )
 
+  await page.goto(`/runs/new?benchmark=${encodeURIComponent(benchmarkId)}`)
+  await page.getByLabel('max_moves').fill('8')
+  await page.getByLabel('max_tool_calls').fill('8')
+  await page.getByLabel('max_seconds').fill('30')
+  await page.getByLabel('turn_timeout').fill('10')
+  await page.getByRole('button', { name: '启动 run' }).click()
+  await expect(page).toHaveURL(/\/runs\/[0-9a-f]+$/)
+  await expect(page.getByTestId('run-status')).toContainText('已完成', {
+    timeout: 60_000,
+  })
+
   await page.goto('/runs')
-  const row = page.getByTestId('run-row').filter({ hasText: 'e2e' }).first()
-  await row.getByRole('button', { name: /删除/ }).click()
+  await expect(page.getByTestId('run-row')).toHaveCount(2)
+  const rows = page.getByTestId('run-row').filter({ hasText: 'e2e' })
+  await rows.nth(0).getByRole('button', { name: /删除/ }).click()
+  await expect(page.getByRole('dialog')).toContainText('已解出 1 / 4')
+  await page.route('**/api/runs', async (route) => {
+    if (route.request().method() !== 'DELETE') {
+      await route.continue()
+      return
+    }
+    await route.fulfill({
+      status: 409,
+      contentType: 'application/json',
+      body: JSON.stringify({ detail: '模拟删除冲突' }),
+    })
+  })
   await page.getByRole('dialog').getByRole('button', { name: '确认删除' }).click()
-  await expect(page.getByTestId('run-row').filter({ hasText: 'e2e' })).toHaveCount(0)
+  await expect(page.getByRole('alert')).toContainText('模拟删除冲突')
+  await expect(page.getByTestId('run-row')).toHaveCount(2)
+  await page.getByRole('dialog').getByRole('button', { name: '取消' }).click()
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+  await page.unroute('**/api/runs')
+
+  for (const row of await rows.all()) {
+    await row.getByRole('checkbox').check()
+  }
+  await page.getByRole('button', { name: '批量删除' }).click()
+  await expect(page.getByRole('heading', { name: '删除所选 Run' })).toBeVisible()
+  await page.getByRole('dialog').getByRole('checkbox').check()
+  await page.getByRole('dialog').getByRole('button', { name: '确认删除' }).click()
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+  await expect(page.getByTestId('run-row')).toHaveCount(0)
+  await expect(page.getByTestId('runs-selected')).toContainText('已选 0')
+
+  await page.goto('/leaderboard')
+  await page.getByLabel('题集筛选').selectOption(benchmarkId)
+  await page.getByLabel('要求先提交计划').check()
+  await expect(page.getByTestId('leaderboard-row')).toHaveCount(0)
+  await expect(page.getByText('暂无有效成绩')).toBeVisible()
 })

@@ -33,8 +33,8 @@ def test_benchmark_round_trip(tmp_path: Path) -> None:
     db = Database(tmp_path / "t.db")
     db.initialize()
     bench = make_benchmark()
-    save_benchmark(db, bench, {"seed": 1})
-    save_benchmark(db, bench, {"seed": 1})
+    assert save_benchmark(db, bench, {"seed": 1}) is True
+    assert save_benchmark(db, bench, {"seed": 1}) is False
     loaded = get_benchmark(db, "bench-1")
     assert loaded is not None
     assert loaded.content_hash == bench.content_hash

@@ -2,15 +2,21 @@ import { act, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { expect, it, vi } from 'vitest'
 import { ApiError } from '../api/client'
+import type { Run } from '../api/types'
 import { DeleteRunDialog } from './DeleteRunDialog'
 
 const deletionError = new ApiError(409, JSON.stringify({ message: '删除失败' }))
 const deletionErrorText = '请求冲突（HTTP 409）：删除失败'
 
-const run = {
+const run: Run = {
   id: 'r1', provider_id: 'p1', benchmark_id: 'b1', status: 'finished',
-  created_at: '2026-11-28T00:00:00Z',
-} as never
+  tool_mode: 'both', prompt_version: 'v1', totals: null, error: null,
+  created_at: '2026-11-28T00:00:00Z', started_at: null, finished_at: null,
+  budget: {
+    max_moves: 30, max_tool_calls: 50, max_tokens: 300000,
+    max_seconds: 300, turn_timeout: 120,
+  },
+}
 
 it('renders no dialog content when open with no remaining Runs', () => {
   const { container } = render(
@@ -63,8 +69,47 @@ it('shows single-run details without acknowledgement', () => {
   expect(screen.getByText('P')).toBeInTheDocument()
   expect(screen.getByText('B')).toBeInTheDocument()
   expect(screen.getByText('已完成')).toBeInTheDocument()
+  expect(screen.getByText('无结果摘要（已完成）')).toBeInTheDocument()
   expect(screen.queryByRole('checkbox')).not.toBeInTheDocument()
   expect(screen.getByRole('button', { name: '确认删除' })).toBeEnabled()
+})
+
+it('shows solved and task counts for a single Run with totals', () => {
+  const runWithTotals = {
+    ...run,
+    totals: {
+      partial: true,
+      totals: { tasks: 4, solved: 1 },
+    },
+  } as never
+
+  render(
+    <DeleteRunDialog
+      open
+      runs={[runWithTotals]}
+      providers={[{ id: 'p1', name: 'P' }] as never}
+      benchmarks={[{ id: 'b1', name: 'B' }] as never}
+      onClose={() => {}}
+      onConfirm={async () => {}}
+    />,
+  )
+
+  expect(screen.getByText('已解出 1 / 4，部分结果')).toBeInTheDocument()
+})
+
+it('shows a status-aware fallback when a terminal Run has no totals', () => {
+  render(
+    <DeleteRunDialog
+      open
+      runs={[{ ...run, status: 'cancelled' } as never]}
+      providers={[{ id: 'p1', name: 'P' }] as never}
+      benchmarks={[{ id: 'b1', name: 'B' }] as never}
+      onClose={() => {}}
+      onConfirm={async () => {}}
+    />,
+  )
+
+  expect(screen.getByText('无结果摘要（已取消）')).toBeInTheDocument()
 })
 
 const bulkRuns = [

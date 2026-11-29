@@ -89,6 +89,24 @@ def test_reset_discards_stale_response_and_rebuilds(tmp_path: Path) -> None:
     assert "STALE" not in moves
 
 
+def test_distance_propagates_worker_setup_error(tmp_path: Path) -> None:
+    worker = tmp_path / "worker.py"
+    worker.write_text(
+        "import json, sys\n"
+        "for line in sys.stdin:\n"
+        "    json.loads(line)\n"
+        "    print(json.dumps({'ok': False, 'error': '3x3 tables missing; "
+        "run scripts/build_3x3_tables.py from the project root'}), flush=True)\n",
+        encoding="utf-8",
+    )
+    client = RubikTwoPhaseClient(worker=[sys.executable, str(worker)])
+    try:
+        with pytest.raises(SolverError, match="3x3 tables missing"):
+            client.distance(CubeState.solved(3))
+    finally:
+        client.close()
+
+
 def test_rebuild_failure_raises_solver_error(tmp_path: Path) -> None:
     client = RubikTwoPhaseClient(worker=[str(tmp_path / "missing-worker.exe")])
     try:

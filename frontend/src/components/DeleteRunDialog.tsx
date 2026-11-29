@@ -5,6 +5,12 @@ import { formatDate, statusLabel } from '../lib/format'
 import { Alert } from '../ui/Alert'
 import { Button } from '../ui/Button'
 
+function resultSummary(run: Run): string {
+  if (!run.totals) return `无结果摘要（${statusLabel(run.status)}）`
+  const { solved, tasks } = run.totals.totals
+  return `已解出 ${solved} / ${tasks}${run.totals.partial ? '，部分结果' : ''}`
+}
+
 export function DeleteRunDialog({
   open, runs, providers, benchmarks, onClose, onConfirm,
 }: {
@@ -66,6 +72,7 @@ export function DeleteRunDialog({
               <dt>题集</dt><dd>{benchmarks.find((b) => b.id === runs[0].benchmark_id)?.name}</dd>
               <dt>时间</dt><dd>{formatDate(runs[0].created_at)}</dd>
               <dt>状态</dt><dd>{statusLabel(runs[0].status)}</dd>
+              <dt>结果</dt><dd>{resultSummary(runs[0])}</dd>
             </dl>
           )}
         </div>

@@ -77,11 +77,16 @@ def create(payload: BenchmarkCreate, request: Request) -> BenchmarkDetail:
         if close is not None:
             close()
     benchmark.content_hash = benchmark.compute_hash()
-    save_benchmark(
+    saved = save_benchmark(
         request.app.state.db,
         benchmark,
         payload.model_dump(),
     )
+    if not saved:
+        raise HTTPException(
+            409,
+            {"message": "benchmark already exists", "id": benchmark_id},
+        )
     return _detail(benchmark)
 
 

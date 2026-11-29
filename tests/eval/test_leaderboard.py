@@ -139,6 +139,39 @@ def test_finite_number_validator_rejects_unrepresentable_integer():
     assert _is_finite_number(10 ** 400) is False
 
 
+def test_zero_task_report_is_incomplete():
+    value = run(tasks=0)
+    value["totals"]["totals"]["solved"] = 0
+
+    assert eligibility(value, benchmark(0)) == (False, "incomplete_report")
+    with pytest.raises(ValueError, match="incomplete report"):
+        row_metrics(value, 0)
+
+
+def test_aggregate_efficiency_overflow_is_incomplete():
+    value = run()
+    value["totals"]["episodes"] = [
+        episode(moves_used=1e308, reference_length=1),
+        episode(moves_used=1e308, reference_length=1),
+    ]
+
+    assert eligibility(value, benchmark()) == (False, "incomplete_report")
+    with pytest.raises(ValueError, match="incomplete report"):
+        row_metrics(value, 2)
+
+
+def test_protocol_error_sum_above_safe_integer_is_incomplete():
+    value = run()
+    value["totals"]["episodes"] = [
+        episode(protocol_errors=2**53 - 1),
+        episode(protocol_errors=1),
+    ]
+
+    assert eligibility(value, benchmark()) == (False, "incomplete_report")
+    with pytest.raises(ValueError, match="incomplete report"):
+        row_metrics(value, 2)
+
+
 MISSING = object()
 MALFORMED_REPORTS = [
     pytest.param(("totals", "partial"), 0, id="partial-not-boolean"),
@@ -151,6 +184,7 @@ MALFORMED_REPORTS = [
     pytest.param(("totals", "totals", "tasks"), MISSING, id="tasks-missing"),
     pytest.param(("totals", "totals", "tasks"), True, id="tasks-boolean"),
     pytest.param(("totals", "totals", "tasks"), 2.0, id="tasks-not-integer"),
+    pytest.param(("totals", "totals", "tasks"), 0, id="tasks-zero"),
     pytest.param(("totals", "totals", "solved"), MISSING, id="solved-missing"),
     pytest.param(("totals", "totals", "solved"), None, id="solved-null"),
     pytest.param(("totals", "totals", "solved"), True, id="solved-boolean"),
@@ -203,6 +237,16 @@ MALFORMED_REPORTS = [
     pytest.param(("totals", "episodes", 0, "protocol_errors"), True, id="protocol-boolean"),
     pytest.param(("totals", "episodes", 0, "protocol_errors"), 1.5, id="protocol-not-integer"),
     pytest.param(("totals", "episodes", 0, "protocol_errors"), "1", id="protocol-not-number"),
+    pytest.param(
+        ("totals", "episodes", 0, "protocol_errors"),
+        2**53,
+        id="protocol-unsafe-integer",
+    ),
+    pytest.param(
+        ("totals", "episodes", 0, "protocol_errors"),
+        10**400,
+        id="protocol-huge-integer",
+    ),
 ]
 
 

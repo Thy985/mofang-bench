@@ -207,9 +207,7 @@ export function RunsView({ runs, providers, benchmarks }: RunsViewProps) {
     })
     setDeleteIds((current) => {
       if (current === null) return current
-      const next = current.filter((id) => available.has(id))
-      if (next.length === current.length) return current
-      return next.length > 0 ? next : null
+      return current.some((id) => !available.has(id)) ? null : current
     })
   }, [runs])
 

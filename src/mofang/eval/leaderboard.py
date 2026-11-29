@@ -5,6 +5,8 @@ from typing import Any
 
 from ..tasks.models import Benchmark
 
+MAX_SAFE_INTEGER = 2**53 - 1
+
 TERMINAL_STATUSES = frozenset(
     {"finished", "cancelled", "interrupted", "failed"}
 )
@@ -32,18 +34,19 @@ def config_matches(run: dict[str, Any], config: dict[str, Any]) -> bool:
 
 
 def _is_integer(value: Any) -> bool:
-    return isinstance(value, int) and not isinstance(value, bool)
+    return (
+        isinstance(value, int)
+        and not isinstance(value, bool)
+        and 0 <= value <= MAX_SAFE_INTEGER
+    )
 
 
 def _is_finite_number(value: Any) -> bool:
-    try:
-        return (
-            isinstance(value, (int, float))
-            and not isinstance(value, bool)
-            and math.isfinite(value)
-        )
-    except OverflowError:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
         return False
+    if isinstance(value, int):
+        return abs(value) <= MAX_SAFE_INTEGER
+    return math.isfinite(value)
 
 
 def _valid_report_shape(run: dict[str, Any]) -> bool:
@@ -64,9 +67,9 @@ def _valid_report_shape(run: dict[str, Any]) -> bool:
     solved = report_totals.get("solved")
     ci95 = report_totals.get("ci95")
     env = attribution.get("env")
-    if not _is_integer(tasks) or tasks < 0 or not _is_integer(solved):
+    if not _is_integer(tasks) or tasks == 0 or not _is_integer(solved):
         return False
-    if solved < 0 or solved > tasks:
+    if solved > tasks:
         return False
     if (
         not isinstance(ci95, (list, tuple))
@@ -75,11 +78,14 @@ def _valid_report_shape(run: dict[str, Any]) -> bool:
         or ci95[0] > ci95[1]
     ):
         return False
-    if not _is_integer(env) or env < 0:
+    if not _is_integer(env):
         return False
     if len(episodes) != tasks:
         return False
 
+    efficiency_sum = 0.0
+    progress_sum = 0.0
+    protocol_error_sum = 0
     for episode in episodes:
         if not isinstance(episode, dict):
             return False
@@ -95,9 +101,20 @@ def _valid_report_shape(run: dict[str, Any]) -> bool:
         ):
             return False
         protocol_errors = episode.get("protocol_errors")
-        if protocol_errors is not None and (
-            not _is_integer(protocol_errors) or protocol_errors < 0
-        ):
+        if protocol_errors is not None and not _is_integer(protocol_errors):
+            return False
+        if reference_length > 0:
+            try:
+                efficiency_sum += moves / reference_length
+            except OverflowError:
+                return False
+            if not math.isfinite(efficiency_sum):
+                return False
+        progress_sum += float(progress or 0)
+        if not math.isfinite(progress_sum):
+            return False
+        protocol_error_sum += protocol_errors or 0
+        if protocol_error_sum > MAX_SAFE_INTEGER:
             return False
     return True
 
@@ -153,7 +170,12 @@ def select_latest(
 
 
 def row_metrics(run: dict[str, Any], task_count: int) -> dict[str, Any]:
-    if not _valid_report_shape(run) or run["totals"]["totals"]["tasks"] != task_count:
+    if (
+        not _is_integer(task_count)
+        or task_count == 0
+        or not _valid_report_shape(run)
+        or run["totals"]["totals"]["tasks"] != task_count
+    ):
         raise ValueError("incomplete report")
     totals = run["totals"]
     episodes = totals["episodes"]

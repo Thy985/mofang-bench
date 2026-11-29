@@ -27,17 +27,15 @@ def _benchmark_dict(benchmark: Benchmark, config: dict[str, Any]) -> tuple:
 
 def save_benchmark(
     db: Database, benchmark: Benchmark, config: dict[str, Any]
-) -> None:
+) -> bool:
     with db.transaction() as conn:
-        exists = conn.execute(
-            "SELECT 1 FROM benchmarks WHERE id = ?", (benchmark.id,)
-        ).fetchone()
-        if exists:
-            return
-        conn.execute(
-            "INSERT INTO benchmarks VALUES (?,?,?,?,?,?,?,?)",
+        cursor = conn.execute(
+            "INSERT INTO benchmarks VALUES (?,?,?,?,?,?,?,?) "
+            "ON CONFLICT(id) DO NOTHING",
             _benchmark_dict(benchmark, config),
         )
+        if cursor.rowcount == 0:
+            return False
         for task in benchmark.tasks:
             conn.execute(
                 "INSERT INTO tasks VALUES (?,?,?,?,?,?,?,?,?,?)",
@@ -54,6 +52,7 @@ def save_benchmark(
                     task.bin,
                 ),
             )
+    return True
 
 
 def list_benchmarks(db: Database) -> list[dict[str, Any]]:

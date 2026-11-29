@@ -168,10 +168,7 @@ class RubikTwoPhaseClient:
         return list(response["moves"])
 
     def distance(self, state: CubeState) -> int | None:
-        try:
-            return len(self.solve(state))
-        except SolverError:
-            return None
+        return len(self.solve(state))
 
     def close(self) -> None:
         process = self._process
