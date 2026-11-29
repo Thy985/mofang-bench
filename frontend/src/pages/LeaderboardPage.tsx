@@ -1,214 +1,339 @@
-import { useMemo, useState } from 'react'
+import { useState, type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
-import { useBenchmarks, useProviders, useRuns } from '../api/queries'
-import type { BenchmarkSummary, Provider, Run } from '../api/types'
-import { formatDate, formatPercent } from '../lib/format'
+import { useBenchmarks, useLeaderboard } from '../api/queries'
+import type {
+  LeaderboardConfig,
+  LeaderboardMatrix,
+  LeaderboardRow,
+  LeaderboardSingle,
+  SkillMode,
+  SolverMode,
+  ToolMode,
+} from '../api/types'
 import { describeError } from '../lib/errors'
+import { formatPercent } from '../lib/format'
 import { Alert } from '../ui/Alert'
+import { Button } from '../ui/Button'
+import { Card } from '../ui/Card'
 import { EmptyState } from '../ui/EmptyState'
 import { PageHeader } from '../ui/PageHeader'
 import { PageSkeleton } from '../ui/PageSkeleton'
 import { Select } from '../ui/Select'
 
-interface LeaderRow {
-  key: string
-  providerName: string
-  model: string
-  benchmarkName: string
-  benchmarkId: string
-  cube: string
-  solveRate: number
-  ci95: [number, number]
-  tasks: number
-  runCount: number
-  latestAt: string
-  latestRunId: string
+function AnomalyLink({
+  anomaly,
+  runId,
+}: {
+  anomaly: string | null
+  runId?: string | null
+}) {
+  if (!anomaly) return <span className="text-text-faint">—</span>
+  if (!runId) return <span className="text-xs text-warning">{anomaly}</span>
+  return (
+    <Link
+      className="text-xs text-warning hover:underline"
+      to={`/runs/${encodeURIComponent(runId)}`}
+    >
+      {anomaly}
+    </Link>
+  )
 }
 
-// 排行榜口径：按「模型 × 题集」聚合，只取每组最新一次已完成 run 的解出率。
-// runCount 表示该组合的累计评测次数，方便判断样本是否够。
-export function LeaderboardView({
-  runs,
-  providers,
-  benchmarks,
-}: {
-  runs: Run[]
-  providers: Provider[]
-  benchmarks: BenchmarkSummary[]
-}) {
-  const [benchmarkId, setBenchmarkId] = useState('')
-  const providerById = useMemo(
-    () => new Map(providers.map((item) => [item.id, item])),
-    [providers],
+function SingleBoardTable({ rows }: { rows: LeaderboardRow[] }) {
+  return (
+    <div className="overflow-auto">
+      <table className="board min-w-[920px]">
+        <thead>
+          <tr>
+            <th scope="col" className="rank">排名</th>
+            <th scope="col">Provider/模型</th>
+            <th scope="col" className="r">解出率</th>
+            <th scope="col" className="r">CI95</th>
+            <th scope="col" className="r">效率</th>
+            <th scope="col" className="r">平均进度</th>
+            <th scope="col" className="r">协议错误</th>
+            <th scope="col" className="r">样本量</th>
+            <th scope="col">异常</th>
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map((row, index) => (
+            <tr
+              key={`${row.provider_id}:${row.run_id}`}
+              data-testid="leaderboard-row"
+              className={index === 0 ? 'top' : undefined}
+            >
+              <td className="rank">{String(index + 1).padStart(2, '0')}</td>
+              <td className="who whitespace-nowrap">
+                <Link
+                  className="hover:text-accent"
+                  title="查看有效 Run"
+                  to={`/runs/${encodeURIComponent(row.run_id)}`}
+                >
+                  <b>{row.provider_name}</b>
+                  <span>{row.model}</span>
+                </Link>
+              </td>
+              <td className="r">
+                <div className="rate-cell">
+                  <b className="font-mono">{formatPercent(row.solve_rate, 0)}</b>
+                  <span className="rate-bar" aria-hidden>
+                    <i style={{ width: `${row.solve_rate * 100}%` }} />
+                  </span>
+                </div>
+              </td>
+              <td className="r ci whitespace-nowrap">
+                {formatPercent(row.ci95[0], 0)}–{formatPercent(row.ci95[1], 0)}
+              </td>
+              <td className="r font-mono">{row.mean_efficiency.toFixed(2)}</td>
+              <td className="r font-mono">{formatPercent(row.mean_progress, 0)}</td>
+              <td className="r font-mono text-text-dim">{row.protocol_errors}</td>
+              <td className="r whitespace-nowrap">
+                <span className="font-mono">{row.solved}/{row.tasks}</span>
+                {row.small_sample && (
+                  <span className="ml-2 text-xs text-warning">小样本 N&lt;10</span>
+                )}
+              </td>
+              <td>
+                <AnomalyLink anomaly={row.anomaly} runId={row.anomaly_run_id} />
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
   )
-  const benchmarkById = useMemo(
-    () => new Map(benchmarks.map((item) => [item.id, item])),
-    [benchmarks],
-  )
+}
 
-  const rows = useMemo<LeaderRow[]>(() => {
-    const grouped = new Map<string, Run[]>()
-    for (const run of runs) {
-      if (run.status !== 'finished' || !run.totals) continue
-      const key = `${run.provider_id}|${run.benchmark_id}`
-      const list = grouped.get(key) ?? []
-      list.push(run)
-      grouped.set(key, list)
-    }
-    const result: LeaderRow[] = []
-    for (const [key, list] of grouped) {
-      const latest = [...list].sort((a, b) =>
-        b.created_at.localeCompare(a.created_at),
-      )[0]
-      const provider = providerById.get(latest.provider_id)
-      const benchmark = benchmarkById.get(latest.benchmark_id)
-      result.push({
-        key,
-        providerName: provider?.name ?? latest.provider_id,
-        model: provider?.model ?? '',
-        benchmarkName: benchmark?.name ?? latest.benchmark_id,
-        benchmarkId: latest.benchmark_id,
-        cube: benchmark?.cube ?? '',
-        solveRate: latest.totals?.totals.solve_rate ?? 0,
-        ci95: latest.totals?.totals.ci95 ?? [0, 1],
-        tasks: latest.totals?.totals.tasks ?? 0,
-        runCount: list.length,
-        latestAt: latest.created_at,
-        latestRunId: latest.id,
-      })
-    }
-    return result.sort(
-      (a, b) =>
-        b.solveRate - a.solveRate ||
-        a.providerName.localeCompare(b.providerName) ||
-        a.benchmarkName.localeCompare(b.benchmarkName),
+function MatrixBoardTable({ data }: { data: LeaderboardMatrix }) {
+  return (
+    <div className="overflow-auto">
+      <table className="board min-w-[640px]" data-testid="leaderboard-matrix">
+        <thead>
+          <tr>
+            <th scope="col">Provider/模型</th>
+            {data.benchmarks.map((benchmark) => (
+              <th key={benchmark.id} scope="col">
+                {benchmark.name}{' '}
+                <span className="ml-2 font-mono text-[10px] text-text-faint">
+                  {benchmark.cube} · {benchmark.task_count} 题
+                </span>
+              </th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          {data.rows.map((row) => (
+            <tr key={row.provider_id} data-testid="leaderboard-matrix-row">
+              <td className="who whitespace-nowrap">
+                <b>{row.provider_name}</b>
+                <span>{row.model}</span>
+              </td>
+              {data.benchmarks.map((benchmark) => {
+                const cell = row.cells.find(
+                  (item) => item.benchmark_id === benchmark.id,
+                )
+                return (
+                  <td key={benchmark.id}>
+                    {cell?.run_id ? (
+                      <Link
+                        className="font-mono text-accent hover:underline"
+                        to={`/runs/${encodeURIComponent(cell.run_id)}`}
+                      >
+                        {formatPercent(cell.solve_rate, 0)} · {cell.solved}/{cell.tasks}
+                      </Link>
+                    ) : (
+                      <span className="text-text-faint">无有效成绩</span>
+                    )}
+                    {cell?.anomaly && cell.anomaly_run_id && (
+                      <div className="mt-1">
+                        <AnomalyLink
+                          anomaly={cell.anomaly}
+                          runId={cell.anomaly_run_id}
+                        />
+                      </div>
+                    )}
+                  </td>
+                )
+              })}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  )
+}
+
+function BoardContent({ data }: { data: LeaderboardSingle | LeaderboardMatrix }) {
+  if (data.rows.length === 0) {
+    return (
+      <EmptyState
+        title="暂无有效成绩"
+        hint="当前 Harness 配置下没有满足严格资格的评测，请调整筛选条件。"
+      />
     )
-  }, [runs, providerById, benchmarkById])
+  }
+  return data.view === 'single' ? (
+    <SingleBoardTable rows={data.rows} />
+  ) : (
+    <MatrixBoardTable data={data} />
+  )
+}
 
-  const visible = benchmarkId
-    ? rows.filter((row) => row.benchmarkId === benchmarkId)
-    : rows
+export default function LeaderboardPage() {
+  const [view, setView] = useState<'single' | 'matrix'>('single')
+  const [benchmarkId, setBenchmarkId] = useState('')
+  const [config, setConfig] = useState<LeaderboardConfig>({
+    solver: 'off',
+    skill: 'none',
+    tool_mode: 'both',
+    require_plan: false,
+    prompt_version: 'v1',
+  })
+  const board = useLeaderboard(view, benchmarkId || undefined, config)
+  const benchmarks = useBenchmarks()
+
+  function setRequirePlan(value: boolean) {
+    setConfig((current) => ({
+      ...current,
+      require_plan: value,
+      prompt_version: value ? 'v2-plan' : 'v1',
+    }))
+  }
+
+  if (benchmarks.isPending) {
+    return <PageSkeleton variant="table" rows={6} />
+  }
+  if (benchmarks.error) {
+    return <Alert tone="danger">{describeError(benchmarks.error)}</Alert>
+  }
+
+  let content: ReactNode
+  if (board.error) {
+    content = <Alert tone="danger">{describeError(board.error)}</Alert>
+  } else if (view === 'single' && !benchmarkId && !board.data) {
+    content = (
+      <EmptyState
+        title="请选择题集"
+        hint="选择题集后，将按当前 Harness 配置展示严格资格下的最近有效 Run。"
+      />
+    )
+  } else if (board.isPending && !board.data) {
+    content = <PageSkeleton variant="table" rows={6} />
+  } else if (board.data) {
+    content = <BoardContent data={board.data} />
+  } else {
+    content = (
+      <EmptyState
+        title="暂无有效成绩"
+        hint="当前 Harness 配置下没有满足严格资格的评测，请调整筛选条件。"
+      />
+    )
+  }
 
   return (
     <div>
       <PageHeader
         eyebrow="评测记录"
         title="排行榜"
-        subtitle="模型 × 题集 · 取每组最新一次已完成 run"
+        subtitle="严格 Harness 资格 · 最近有效 Run · 不设跨题集总分"
         actions={
+          <div className="flex items-center gap-2">
+            <Button
+              type="button"
+              variant={view === 'single' ? 'primary' : 'secondary'}
+              aria-pressed={view === 'single'}
+              onClick={() => setView('single')}
+            >
+              单题集排名
+            </Button>
+            <Button
+              type="button"
+              variant={view === 'matrix' ? 'primary' : 'secondary'}
+              aria-pressed={view === 'matrix'}
+              onClick={() => setView('matrix')}
+            >
+              全部题集矩阵
+            </Button>
+          </div>
+        }
+      />
+
+      <Card className="mb-4 flex flex-wrap items-end gap-3 p-4">
+        {view === 'single' && (
           <Select
-            aria-label="题集筛选"
-            className="w-48"
+            label="题集筛选"
+            className="w-56"
             value={benchmarkId}
             onChange={(event) => setBenchmarkId(event.target.value)}
           >
-            <option value="">全部题集</option>
-            {benchmarks.map((benchmark) => (
+            <option value="">未选择题集</option>
+            {(benchmarks.data ?? []).map((benchmark) => (
               <option key={benchmark.id} value={benchmark.id}>
                 {benchmark.name}（{benchmark.cube} · {benchmark.task_count} 题）
               </option>
             ))}
           </Select>
-        }
-      />
-      {rows.length === 0 ? (
-        <EmptyState
-          title="还没有可排名的 run"
-          hint="完成一次评测后，这里会按模型 × 题集聚合出解出率排名。"
-        />
-      ) : (
-        <div className="overflow-auto">
-          <table className="board min-w-[560px]">
-            <thead>
-              <tr>
-                <th scope="col" className="rank">
-                  #
-                </th>
-                <th scope="col">模型</th>
-                <th scope="col">题集</th>
-                <th scope="col" className="r">
-                  解出率
-                </th>
-                <th scope="col" className="r">
-                  CI95
-                </th>
-                <th scope="col" className="r">
-                  次数
-                </th>
-                <th scope="col" className="r">
-                  最近
-                </th>
-              </tr>
-            </thead>
-            <tbody>
-              {visible.map((row, index) => (
-                <tr
-                  key={row.key}
-                  data-testid="leaderboard-row"
-                  className={index === 0 ? 'top' : undefined}
-                >
-                  <td className="rank">{String(index + 1).padStart(2, '0')}</td>
-                  <td className="who whitespace-nowrap">
-                    <Link
-                      className="hover:text-accent"
-                      to={`/runs/${encodeURIComponent(row.latestRunId)}`}
-                    >
-                      {row.providerName}
-                    </Link>
-                    {row.model && <span>{row.model}</span>}
-                  </td>
-                  <td className="whitespace-nowrap">
-                    <span className="bench-tag">
-                      {row.benchmarkName}
-                      {row.cube && <em>{row.cube}</em>}
-                    </span>
-                  </td>
-                  <td className="r">
-                    <div className="rate-cell">
-                      <b className="font-mono">{formatPercent(row.solveRate)}</b>
-                      <span className="rate-bar" aria-hidden>
-                        <i style={{ width: `${row.solveRate * 100}%` }} />
-                      </span>
-                    </div>
-                  </td>
-                  <td className="r ci whitespace-nowrap">
-                    {formatPercent(row.ci95[0])}–{formatPercent(row.ci95[1])}
-                  </td>
-                  <td className="r whitespace-nowrap font-mono text-text-dim">
-                    {row.runCount}
-                  </td>
-                  <td className="r whitespace-nowrap text-xs text-text-faint">
-                    {formatDate(row.latestAt)}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      )}
-    </div>
-  )
-}
+        )}
+        <Select
+          label="求解器配置"
+          className="w-32"
+          value={config.solver}
+          onChange={(event) =>
+            setConfig((current) => ({
+              ...current,
+              solver: event.target.value as SolverMode,
+            }))
+          }
+        >
+          <option value="off">关闭</option>
+          <option value="assist">辅助</option>
+        </Select>
+        <Select
+          label="方法 Pack"
+          className="w-32"
+          value={config.skill}
+          onChange={(event) =>
+            setConfig((current) => ({
+              ...current,
+              skill: event.target.value as SkillMode,
+            }))
+          }
+        >
+          <option value="none">不使用</option>
+          <option value="ortega">ortega</option>
+          <option value="lbl">lbl</option>
+        </Select>
+        <Select
+          label="工具模式"
+          className="w-36"
+          value={config.tool_mode}
+          onChange={(event) =>
+            setConfig((current) => ({
+              ...current,
+              tool_mode: event.target.value as ToolMode,
+            }))
+          }
+        >
+          <option value="both">混合</option>
+          <option value="turn_only">单步</option>
+          <option value="batch_only">批量</option>
+        </Select>
+        <label className="flex h-[34px] items-center gap-2 text-[13px] text-text">
+          <input
+            type="checkbox"
+            className="accent-accent"
+            checked={config.require_plan}
+            onChange={(event) => setRequirePlan(event.target.checked)}
+          />
+          要求先提交计划
+        </label>
+        <span className="h-[34px] py-2 font-mono text-xs text-text-faint">
+          Prompt {config.prompt_version}
+        </span>
+      </Card>
 
-export default function LeaderboardPage() {
-  const runs = useRuns()
-  const providers = useProviders()
-  const benchmarks = useBenchmarks()
-  if (runs.isPending || providers.isPending || benchmarks.isPending) {
-    return <PageSkeleton variant="table" rows={6} />
-  }
-  if (runs.error || providers.error || benchmarks.error) {
-    return (
-      <Alert tone="danger">
-        {describeError(runs.error ?? providers.error ?? benchmarks.error)}
-      </Alert>
-    )
-  }
-  return (
-    <LeaderboardView
-      runs={runs.data ?? []}
-      providers={providers.data ?? []}
-      benchmarks={benchmarks.data ?? []}
-    />
+      {content}
+    </div>
   )
 }

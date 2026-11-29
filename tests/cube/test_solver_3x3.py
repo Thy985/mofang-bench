@@ -71,6 +71,11 @@ def test_reset_discards_stale_response_and_rebuilds(tmp_path: Path) -> None:
                     asyncio.to_thread(client.solve, CubeState.solved(3)),
                     timeout=0.2,
                 )
+            for _ in range(100):
+                if marker.exists():
+                    break
+                await asyncio.sleep(0.01)
+            assert marker.exists()
             await asyncio.to_thread(client.reset)
             return await asyncio.wait_for(
                 asyncio.to_thread(client.solve, CubeState.solved(3)),
@@ -82,6 +87,24 @@ def test_reset_discards_stale_response_and_rebuilds(tmp_path: Path) -> None:
         client.close()
     assert moves == ["R"]
     assert "STALE" not in moves
+
+
+def test_distance_propagates_worker_setup_error(tmp_path: Path) -> None:
+    worker = tmp_path / "worker.py"
+    worker.write_text(
+        "import json, sys\n"
+        "for line in sys.stdin:\n"
+        "    json.loads(line)\n"
+        "    print(json.dumps({'ok': False, 'error': '3x3 tables missing; "
+        "run scripts/build_3x3_tables.py from the project root'}), flush=True)\n",
+        encoding="utf-8",
+    )
+    client = RubikTwoPhaseClient(worker=[sys.executable, str(worker)])
+    try:
+        with pytest.raises(SolverError, match="3x3 tables missing"):
+            client.distance(CubeState.solved(3))
+    finally:
+        client.close()
 
 
 def test_rebuild_failure_raises_solver_error(tmp_path: Path) -> None:

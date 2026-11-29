@@ -151,6 +151,8 @@ class RubikTwoPhaseClient:
                         pass
                 self._discard(process)
                 raise SolverError(f"solver worker exited: {stderr}")
+            if self._process is not process:
+                raise SolverError("solver worker was reset during request")
             try:
                 return json.loads(line)
             except json.JSONDecodeError as exc:
@@ -166,10 +168,7 @@ class RubikTwoPhaseClient:
         return list(response["moves"])
 
     def distance(self, state: CubeState) -> int | None:
-        try:
-            return len(self.solve(state))
-        except SolverError:
-            return None
+        return len(self.solve(state))
 
     def close(self) -> None:
         process = self._process

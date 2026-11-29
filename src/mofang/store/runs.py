@@ -9,6 +9,11 @@ from ..runner.episode import EpisodeResult, StepRecord
 from .db import Database
 
 
+TERMINAL_RUN_STATUSES = frozenset(
+    {"finished", "cancelled", "interrupted", "failed"}
+)
+
+
 def now() -> str:
     return datetime.now(timezone.utc).isoformat()
 
@@ -153,6 +158,24 @@ def list_runs(db: Database) -> list[dict[str, Any]]:
     finally:
         conn.close()
     return [_run_dict(row) for row in rows]
+
+
+def delete_runs(db: Database, run_ids: list[str]) -> list[str]:
+    unique_ids = list(dict.fromkeys(run_ids))
+    if not unique_ids:
+        raise ValueError("run_ids must not be empty")
+    with db.transaction() as conn:
+        for run_id in unique_ids:
+            row = conn.execute(
+                "SELECT status FROM runs WHERE id = ?", (run_id,)
+            ).fetchone()
+            if row is None:
+                raise KeyError(run_id)
+            if row["status"] not in TERMINAL_RUN_STATUSES:
+                raise ValueError(run_id)
+        for run_id in unique_ids:
+            conn.execute("DELETE FROM runs WHERE id = ?", (run_id,))
+    return unique_ids
 
 
 def create_episode(
