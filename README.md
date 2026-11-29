@@ -36,6 +36,8 @@ uv run python scripts/build_2x2_table.py --max-depth 11 --out data/cache/2x2_dis
 
 ## 运行假 provider（验证链路）
 
+以下为 CLI/legacy 用法（Web 创建契约见「前端工作台」）：
+
 ```bash
 uv run mofang benchmark --name demo --cube 2x2 --depths 1,2,3 --per-depth 2 \
   --seed 7 --table data/cache/2x2_distances.pkl --out data/benchmarks/demo-2x2.json
@@ -97,8 +99,18 @@ curl -N http://127.0.0.1:8000/api/runs/<id>/events
 
 主要端点：`/api/providers`、`/api/benchmarks`、`/api/runs`（含
 `snapshot`、`events`、`cancel`、`report`、`export`）、`/api/episodes`、
-`/api/compare`。默认 DB 为 `data/mofang.db`，2x2 距离表为
+`/api/compare`、`/api/leaderboard`。默认 DB 为 `data/mofang.db`，2x2 距离表为
 `data/cache/2x2_distances.pkl`，可用 `--db` / `--table` 覆盖。
+
+`DELETE /api/runs` 接收 `{"run_ids": [...]}` 批量 ID，只允许删除终态 Run；
+删除会级联清理 episodes/steps/artifacts，Provider 与题集保留，数据无法恢复。
+`GET /api/leaderboard?view=single|matrix` 的配置身份严格为
+`solver + skill + tool_mode + require_plan + prompt_version`，Provider params
+与 run budgets 不参与身份。每个 Provider × 题集 × 配置取最新有效 Run；更新的
+无效终态 Run 只产生 anomaly 标记，不抹掉此前有效成绩，Running Run 既不替换
+成绩也不触发 anomaly。结构不完整的 finished 报告标记为 `incomplete_report`，
+同样不能压制旧成绩。模型侧失败仍可上榜，环境侧失败不可上榜；矩阵不提供跨题集
+加权总分。
 
 ## 前端工作台
 
@@ -114,6 +126,14 @@ uv run mofang dev
 可改端口。流程：Providers 新建 provider（API key 可直接保存在本机，或用
 环境变量名回退）→ Probe → Benchmarks 生成题集 → New Run → 实时 3D →
 结果与导出 → Episode 回放。
+
+Web 题集创建使用 `bands` / `per_band` / `seed` / `solver`。2x2 与 3x3 按各自
+参照解长度独立分档：2x2 为 1–3 / 4–5 / 6–10 / 11+，3x3 为 1–10 / 11–13 /
+14–16 / 17–20（近优参照）。预设为快速冒烟、标准评测、单档深诊、自定义；编辑
+名称、尺寸、档位、每档题数或 seed 任意字段都会切到自定义，只有再次点“单档深诊”
+才恢复深诊身份（恰好单选一档时记住该档）。题集 ID 含归一化配置摘要；创建同步
+执行且全部成功后才落库。`POST /api/benchmarks` 的 Web 契约拒绝 legacy
+`depths` / `per_depth`（422）；CLI/legacy 深度示例仍保留原契约。
 
 样式经 `frontend/src/ui` 原语与 `index.css` 的 `@theme` 语义色 token 收敛（正文只用
 `text-text` / `text-text-dim` / `text-accent` 等 token，状态语义色集中在
@@ -142,8 +162,8 @@ uv run mofang dev
 ```
 
 Provider 填 `http://127.0.0.1:20129/v1`，API key 任填（mock 默认不校验；若给
-mock 加 `--api-key test`，则必须填 `test`）。生成 2x2、depth 1、seed 3 题集
-（scramble 为 `R'`）。mock 每轮返回 `apply_moves ["R'"]`，第三次应用后工具结果
+mock 加 `--api-key test`，则必须填 `test`）。CLI/legacy 深度 1、seed 3 的
+2x2 题集 scramble 为 `R'`。mock 每轮返回 `apply_moves ["R'"]`，第三次应用后工具结果
 判定解出（`R'` 的阶为 4）。
 
 前端验证：

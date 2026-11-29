@@ -4,6 +4,8 @@ import type {
   BenchmarkSummary,
   CompareResult,
   Episode,
+  LeaderboardMatrix,
+  LeaderboardSingle,
   ProbeResult,
   Provider,
   ProviderCreate,
@@ -108,6 +110,11 @@ export const api = {
     list: () => request<Run[]>('/runs'),
     create: (payload: RunCreate) =>
       request<{ id: string; runs: RunCreated[] }>('/runs', post(payload)),
+    remove: (runIds: string[]) =>
+      request<{ deleted: number }>('/runs', {
+        method: 'DELETE',
+        body: JSON.stringify({ run_ids: runIds }),
+      }),
     get: (id: string) =>
       request<{ run: Run; episodes: Episode[] }>(
         `/runs/${encodeURIComponent(id)}`,
@@ -129,6 +136,30 @@ export const api = {
       request<Episode>(`/episodes/${encodeURIComponent(id)}`),
     steps: (id: string) =>
       request<Step[]>(`/episodes/${encodeURIComponent(id)}/steps`),
+  },
+  leaderboard: {
+    get: (params: {
+      view: 'single' | 'matrix'
+      benchmarkId?: string
+      config: {
+        solver: 'off' | 'assist'
+        skill: 'none' | 'ortega' | 'lbl'
+        tool_mode: 'both' | 'turn_only' | 'batch_only'
+        require_plan: boolean
+        prompt_version: 'v1' | 'v2-plan'
+      }
+    }) => {
+      const query = new URLSearchParams({
+        view: params.view,
+        solver: params.config.solver,
+        skill: params.config.skill,
+        tool_mode: params.config.tool_mode,
+        require_plan: String(params.config.require_plan),
+        prompt_version: params.config.prompt_version,
+      })
+      if (params.benchmarkId) query.set('benchmark_id', params.benchmarkId)
+      return request<LeaderboardSingle | LeaderboardMatrix>(`/leaderboard?${query}`)
+    },
   },
   compare: {
     get: (runIds: [string, string]) =>

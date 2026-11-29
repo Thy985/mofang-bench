@@ -13,13 +13,14 @@ from ...store.benchmarks import get_benchmark
 from ...store.providers import get_provider
 from ...store.runs import (
     create_run,
+    delete_runs,
     get_run,
     get_run_episodes,
     get_steps,
     list_runs,
 )
 from ..events import effective_after
-from ..schemas import EpisodeOut, RunCreate, RunOut
+from ..schemas import EpisodeOut, RunCreate, RunDeleteRequest, RunDeleteResult, RunOut
 
 router = APIRouter(prefix="/api/runs", tags=["runs"])
 
@@ -95,6 +96,17 @@ async def start(payload: RunCreate, request: Request) -> dict:
         request.app.state.service.start(run_id)
         created.append({"id": run_id, "provider_id": provider.id})
     return {"id": created[0]["id"], "runs": created}
+
+
+@router.delete("", response_model=RunDeleteResult)
+def delete_terminal_runs(payload: RunDeleteRequest, request: Request) -> RunDeleteResult:
+    try:
+        deleted = delete_runs(request.app.state.db, payload.run_ids)
+    except KeyError as exc:
+        raise HTTPException(404, {"missing_run_ids": [exc.args[0]]}) from exc
+    except ValueError as exc:
+        raise HTTPException(409, {"non_terminal_run_ids": [exc.args[0]]}) from exc
+    return RunDeleteResult(deleted=len(deleted))
 
 
 @router.get("", response_model=list[RunOut])

@@ -101,6 +101,24 @@ Vite `npm run dev -- --port 5173 --strictPort`；三个端口被占用时会直�
 - 退避透传验收（2026-10-31，同网关同模型，`params.retry_delay: 12` + run budget `turn_timeout: 420` / `max_seconds: 1200`）：episode 存活 353s、跨多个 429 窗口完成 3 个 turn（tokens_out 24576），最终 `stopped_unsolved`（模型连发纯思考 turn 触达 MAX_NUDGES，非基础设施问题）——429 不再秒败。注意退避计入 `turn_timeout`（默认 120s）：调大 retry_delay 后需同步调大 budget 的 `turn_timeout`。deepseek-v4-flash 对该任务思考过重（每 turn 烧满 max_tokens、从不发 tool call），不适合作为该基准的冒烟模型。
 - 温度默认 0，但 provider 的 `params` 与 run 的 `params` 都可覆盖 `temperature` / `max_tokens` / `extra`。
 
+## Web 题集、Run 删除与排行榜契约
+
+- Web 创建题集提交 `bands` / `per_band` / `seed` / `solver`；2x2 参照长度
+  分档为 1–3 / 4–5 / 6–10 / 11+，3x3 独立为 1–10 / 11–13 / 14–16 /
+  17–20（近优参照）。预设为快速冒烟、标准评测、单档深诊、自定义；任意字段
+  编辑即切自定义，再次明确点选单档深诊才恢复深诊身份（单选一档时记住该档）。
+- 题集 ID 含归一化配置摘要；生成同步执行、全部成功后才落库。
+  `POST /api/benchmarks` 拒绝 legacy `depths` / `per_depth`（422）；README
+  中的 CLI 深度示例仍属 CLI/legacy 契约。
+- `DELETE /api/runs` 接受批量 `run_ids`，只允许终态 Run，原子级联删除
+  episodes/steps/artifacts，无恢复；Provider 与题集保留。
+- `GET /api/leaderboard` 支持 `view=single|matrix`，配置身份严格为
+  `solver + skill + tool_mode + require_plan + prompt_version`，排除 Provider
+  params 与 budgets。每个 Provider × 题集 × 配置使用最新有效 Run；最新无效
+  终态 Run 产生 anomaly，但不删除此前有效成绩，Running Run 不替换成绩也不
+  产生 anomaly。结构不完整的 finished 报告为 `incomplete_report`，不能压制
+  旧成绩。模型侧失败仍有效，环境侧失败无效；不设跨题集加权总分。
+
 ## GPL 边界
 
 - `src/mofang/cube/solver_worker.py` 是唯一允许 `import twophase` 的文件。

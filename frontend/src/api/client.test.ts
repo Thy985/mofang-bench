@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { ApiError, api, exportUrl, reportUrl } from './client'
-import type { ProviderCreate, RunCreate } from './types'
+import type { BenchmarkCreate, ProviderCreate, RunCreate } from './types'
 
 function jsonResponse(body: unknown, status = 200): Response {
   return {
@@ -67,6 +67,29 @@ describe('api client', () => {
     expect(JSON.parse(init.body as string)).toEqual(payload)
   })
 
+  it('serializes the complete band-based benchmark create contract', async () => {
+    vi.stubGlobal('fetch', fetchMock)
+    fetchMock.mockResolvedValueOnce(jsonResponse({ id: 'demo-2x2-42' }, 201))
+    const payload: BenchmarkCreate = {
+      name: 'demo',
+      cube: '2x2',
+      bands: ['entry'],
+      per_band: 1,
+      seed: 42,
+      solver: 'table',
+    }
+    await expect(api.benchmarks.create(payload)).resolves.toEqual({
+      id: 'demo-2x2-42',
+    })
+    const [url, init] = fetchMock.mock.calls[0]
+    expect(url).toBe('/api/benchmarks')
+    expect(init.method).toBe('POST')
+    const body = JSON.parse(init.body as string)
+    expect(body).toEqual(payload)
+    expect(body).not.toHaveProperty('depths')
+    expect(body).not.toHaveProperty('per_depth')
+  })
+
   it('normalizes structured errors', async () => {
     vi.stubGlobal('fetch', fetchMock)
     fetchMock.mockResolvedValueOnce(
@@ -84,8 +107,8 @@ describe('api client', () => {
       api.benchmarks.create({
         name: 'dup',
         cube: '2x2',
-        depths: [1],
-        per_depth: 1,
+        bands: ['entry'],
+        per_band: 1,
         seed: 3,
         solver: 'table',
       }),
@@ -206,6 +229,53 @@ describe('api client', () => {
     )
     expect(exportUrl(id, 'csv')).toBe(`/api/runs/${encoded}/export?format=csv`)
     expect(reportUrl(id)).toBe(`/api/runs/${encoded}/report`)
+  })
+
+  it('deletes runs through the bulk endpoint', async () => {
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+      new Response(JSON.stringify({ deleted: 2 }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      }),
+    )
+
+    await expect(api.runs.remove(['a', 'b'])).resolves.toEqual({ deleted: 2 })
+
+    expect(fetchMock).toHaveBeenCalledWith(
+      '/api/runs',
+      expect.objectContaining({
+        method: 'DELETE',
+        body: JSON.stringify({ run_ids: ['a', 'b'] }),
+      }),
+    )
+  })
+
+  it('requests the strict leaderboard contract', async () => {
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+      new Response(JSON.stringify({ view: 'single', config: {}, rows: [] }), {
+        status: 200, headers: { 'Content-Type': 'application/json' },
+      }),
+    )
+    await api.leaderboard.get({
+      view: 'single',
+      benchmarkId: 'b',
+      config: {
+        solver: 'off', skill: 'none', tool_mode: 'both',
+        require_plan: false, prompt_version: 'v1',
+      },
+    })
+    const [relativeUrl] = fetchMock.mock.calls[0]
+    const url = new URL(String(relativeUrl), 'http://localhost')
+    expect(url.pathname).toBe('/api/leaderboard')
+    expect(Object.fromEntries(url.searchParams)).toEqual({
+      view: 'single',
+      benchmark_id: 'b',
+      solver: 'off',
+      skill: 'none',
+      tool_mode: 'both',
+      require_plan: 'false',
+      prompt_version: 'v1',
+    })
   })
 
   // runs.create 曾是唯一没被调用过的 api.*：URL、方法、请求体一并钉住，

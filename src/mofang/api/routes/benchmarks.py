@@ -8,7 +8,7 @@ from ...store.benchmarks import (
     save_benchmark,
 )
 from ...runner.selfcheck import run_selfcheck
-from ...tasks.generator import generate_benchmark
+from ...tasks.generator import band_benchmark_id, generate_benchmark_by_bands
 from ...tasks.models import Benchmark
 from ..schemas import BenchmarkCreate, BenchmarkDetail, BenchmarkOut
 
@@ -37,8 +37,8 @@ def _detail(benchmark: Benchmark) -> BenchmarkDetail:
 
 @router.post("", response_model=BenchmarkDetail, status_code=201)
 def create(payload: BenchmarkCreate, request: Request) -> BenchmarkDetail:
-    if not payload.depths or any(depth < 1 for depth in payload.depths):
-        raise HTTPException(400, "depths must be positive")
+    if not payload.bands:
+        raise HTTPException(400, "bands must not be empty")
     if payload.cube == "2x2" and payload.solver != "table":
         raise HTTPException(400, "2x2 requires table solver")
     if payload.cube == "3x3" and payload.solver != "rubik":
@@ -46,7 +46,14 @@ def create(payload: BenchmarkCreate, request: Request) -> BenchmarkDetail:
     # id 由 name 拼成并被前端当作 URL 路径段使用，含 / # ? 的 id 永远路由不回详情页
     if any(char in payload.name for char in ("/", "#", "?")):
         raise HTTPException(400, "name must not contain / # or ?")
-    benchmark_id = f"{payload.name}-{payload.cube}-{payload.seed}"
+    benchmark_id = band_benchmark_id(
+        name=payload.name,
+        cube=payload.cube,
+        bands=payload.bands,
+        per_band=payload.per_band,
+        seed=payload.seed,
+        solver=payload.solver,
+    )
     if get_benchmark(request.app.state.db, benchmark_id) is not None:
         raise HTTPException(
             409,
@@ -55,11 +62,11 @@ def create(payload: BenchmarkCreate, request: Request) -> BenchmarkDetail:
     solver = None
     try:
         solver = request.app.state.solver_factory(payload.cube)
-        benchmark = generate_benchmark(
+        benchmark = generate_benchmark_by_bands(
             name=payload.name,
             cube=payload.cube,
-            depths=payload.depths,
-            per_depth=payload.per_depth,
+            bands=payload.bands,
+            per_band=payload.per_band,
             seed=payload.seed,
             solver=solver,
         )

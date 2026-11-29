@@ -71,6 +71,11 @@ def test_reset_discards_stale_response_and_rebuilds(tmp_path: Path) -> None:
                     asyncio.to_thread(client.solve, CubeState.solved(3)),
                     timeout=0.2,
                 )
+            for _ in range(100):
+                if marker.exists():
+                    break
+                await asyncio.sleep(0.01)
+            assert marker.exists()
             await asyncio.to_thread(client.reset)
             return await asyncio.wait_for(
                 asyncio.to_thread(client.solve, CubeState.solved(3)),
