@@ -4,11 +4,9 @@ import os
 from contextlib import asynccontextmanager
 from typing import Callable
 
-from fastapi import FastAPI, HTTPException, Request
-from fastapi.exception_handlers import request_validation_exception_handler
-from fastapi.exceptions import RequestValidationError
+from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
 from ..cube.solver import ReferenceSolver
@@ -19,25 +17,8 @@ from ..store.db import Database
 from ..store.providers import ProviderRecord
 from ..store.runs import mark_running_interrupted
 from .events import RunEventBus
-from .routes import benchmarks, compare, episodes, leaderboard, providers, runs
+from .routes import benchmarks, compare, episodes, providers, runs
 from .settings import Settings
-
-
-async def _run_delete_validation_handler(
-    request: Request, exc: RequestValidationError
-) -> JSONResponse:
-    if (
-        request.method == "DELETE"
-        and request.url.path == "/api/runs"
-        and any(
-            error["loc"] == ("body", "run_ids") and error["type"] == "too_short"
-            for error in exc.errors()
-        )
-    ):
-        return JSONResponse(
-            status_code=400, content={"detail": "run_ids must not be empty"}
-        )
-    return await request_validation_exception_handler(request, exc)
 
 
 def create_app(
@@ -71,7 +52,6 @@ def create_app(
         yield
 
     app = FastAPI(title="mofang", lifespan=lifespan)
-    app.add_exception_handler(RequestValidationError, _run_delete_validation_handler)
     app.add_middleware(
         CORSMiddleware,
         allow_origins=list(resolved.cors_origins),
@@ -90,7 +70,6 @@ def create_app(
     app.include_router(runs.router)
     app.include_router(episodes.router)
     app.include_router(compare.router)
-    app.include_router(leaderboard.router)
 
     web_dir = resolved.web_dir
     if web_dir is not None and (web_dir / "index.html").is_file():

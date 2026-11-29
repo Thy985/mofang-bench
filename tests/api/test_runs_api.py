@@ -8,11 +8,10 @@ from mofang.cube.moves import apply_moves
 from mofang.cube.state import CubeState
 from mofang.cube.table2x2 import Table2x2Solver, build_table
 from mofang.models.provider import FakeProvider, ModelTurn, ToolCall
-from mofang.runner.episode import StepRecord
 from mofang.store.benchmarks import save_benchmark, task_row_id
 from mofang.store.db import Database
 from mofang.store.providers import create_provider
-from mofang.store.runs import add_steps, create_episode, create_run, get_run
+from mofang.store.runs import create_episode, create_run
 from mofang.tasks.models import Benchmark, Task
 
 
@@ -62,106 +61,6 @@ def seed(client: TestClient) -> str:
         },
     ).json()
     return provider["id"]
-
-
-def make_terminal_run(client: TestClient, benchmark_id: str, status: str) -> str:
-    provider_id = client.post(
-        "/api/providers",
-        json={
-            "name": f"p-{status}",
-            "base_url": "http://localhost:1/v1",
-            "model": "m",
-            "api_key_ref": "KEY",
-        },
-    ).json()["id"]
-    db = client.app.state.db
-    run_id = create_run(
-        db,
-        provider_id=provider_id,
-        benchmark_id=benchmark_id,
-        tool_mode="both",
-        prompt_version="v1",
-        params={},
-        budget={},
-    )
-    from mofang.store.runs import set_run_status
-
-    set_run_status(db, run_id, status)
-    return run_id
-
-
-def test_delete_single_terminal_run_cascades(tmp_path: Path) -> None:
-    client, benchmark_id = make_app(tmp_path, [])
-    with client:
-        run_id = make_terminal_run(client, benchmark_id, "finished")
-        db = client.app.state.db
-        episode_id = create_episode(
-            db,
-            run_id=run_id,
-            task_row_id=f"{benchmark_id}:t1",
-            reference_length=1,
-            started_at="2026-11-28T00:00:00+00:00",
-        )
-        add_steps(
-            db,
-            episode_id,
-            [
-                StepRecord(
-                    seq=1,
-                    kind="model",
-                    tool_name=None,
-                    arguments=None,
-                    result=None,
-                    state=None,
-                    reference_length_after=None,
-                )
-            ],
-        )
-        with db.transaction() as conn:
-            conn.execute(
-                "INSERT INTO artifacts VALUES (?,?,?,?,?)",
-                ("a1", episode_id, "test", "x", "2026-11-28T00:00:00+00:00"),
-            )
-
-        response = client.request(
-            "DELETE", "/api/runs", json={"run_ids": [run_id, run_id]}
-        )
-
-        assert response.status_code == 200
-        assert response.json() == {"deleted": 1}
-        assert get_run(db, run_id) is None
-        with db.connect() as conn:
-            assert conn.execute("SELECT COUNT(*) FROM episodes").fetchone()[0] == 0
-            assert conn.execute("SELECT COUNT(*) FROM steps").fetchone()[0] == 0
-            assert conn.execute("SELECT COUNT(*) FROM artifacts").fetchone()[0] == 0
-
-
-def test_delete_missing_or_running_is_atomic(tmp_path: Path) -> None:
-    client, benchmark_id = make_app(tmp_path, [])
-    with client:
-        terminal_id = make_terminal_run(client, benchmark_id, "finished")
-        running_id = make_terminal_run(client, benchmark_id, "running")
-
-        missing = client.request(
-            "DELETE", "/api/runs", json={"run_ids": [terminal_id, "missing"]}
-        )
-        assert missing.status_code == 404
-        assert get_run(client.app.state.db, terminal_id) is not None
-
-        running = client.request(
-            "DELETE", "/api/runs", json={"run_ids": [terminal_id, running_id]}
-        )
-        assert running.status_code == 409
-        assert get_run(client.app.state.db, terminal_id) is not None
-        assert get_run(client.app.state.db, running_id) is not None
-
-
-def test_delete_rejects_empty_list(tmp_path: Path) -> None:
-    client, _ = make_app(tmp_path, [])
-    with client:
-        assert client.request(
-            "DELETE", "/api/runs", json={"run_ids": []}
-        ).status_code == 400
 
 
 def test_run_lifecycle_report_and_export(tmp_path: Path) -> None:

@@ -1,6 +1,5 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useQuery } from '@tanstack/react-query'
 import { api } from './client'
-import type { LeaderboardConfig } from './types'
 
 export const qk = {
   providers: ['providers'] as const,
@@ -44,31 +43,6 @@ export function useRuns() {
         ? 2000
         : false
     },
-  })
-}
-
-export function useDeleteRuns() {
-  const queryClient = useQueryClient()
-  return useMutation({
-    mutationFn: (runIds: string[]) => api.runs.remove(runIds),
-    onSuccess: async () => {
-      await Promise.all([
-        queryClient.invalidateQueries({ queryKey: qk.runs }),
-        queryClient.invalidateQueries({ queryKey: ['leaderboard'] }),
-      ])
-    },
-  })
-}
-
-export function useLeaderboard(
-  view: 'single' | 'matrix',
-  benchmarkId: string | undefined,
-  config: LeaderboardConfig,
-) {
-  return useQuery({
-    queryKey: ['leaderboard', view, benchmarkId ?? '', config],
-    queryFn: () => api.leaderboard.get({ view, benchmarkId, config }),
-    enabled: view === 'matrix' || Boolean(benchmarkId),
   })
 }
 

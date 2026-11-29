@@ -1,12 +1,11 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useMemo, useState } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
-import { useRuns, useProviders, useBenchmarks, useDeleteRuns } from '../api/queries'
+import { useRuns, useProviders, useBenchmarks } from '../api/queries'
 import type {
   BenchmarkSummary,
   Provider,
   Run,
 } from '../api/types'
-import { DeleteRunDialog } from '../components/DeleteRunDialog'
 import { StatusBadge } from '../components/StatusBadge'
 import { describeError } from '../lib/errors'
 import {
@@ -87,9 +86,7 @@ function RunRow({
   benchmarkName,
   benchmarkTasks,
   selected,
-  selectable,
   onToggle,
-  onDelete,
 }: {
   run: Run
   providerName: string
@@ -97,9 +94,7 @@ function RunRow({
   benchmarkName: string
   benchmarkTasks: number | null
   selected: boolean
-  selectable: boolean
   onToggle: () => void
-  onDelete: () => void
 }) {
   const navigate = useNavigate()
   const rate = run.totals?.totals.solve_rate ?? null
@@ -111,7 +106,7 @@ function RunRow({
       data-selected={selected}
       className="run-row"
       onClick={() => navigate(`/runs/${encodeURIComponent(run.id)}`)}
-      title={selectable ? formatDate(run.created_at) : '请先取消并等待终态'}
+      title={formatDate(run.created_at)}
     >
       <div
         className="c-ck"
@@ -122,7 +117,6 @@ function RunRow({
           className="ck block"
           aria-label={`选择 ${run.id}`}
           checked={selected}
-          disabled={!selectable}
           onChange={onToggle}
         />
       </div>
@@ -155,26 +149,8 @@ function RunRow({
       </div>
       <div className="c-hide cell-num">{ci95(run)}</div>
       <div className="c-hide cell-num">{elapsed(run)}</div>
-      <div className="c-status flex items-center justify-between gap-2">
+      <div className="c-status">
         <StatusBadge status={run.status} />
-        {selectable && (
-          <Button
-            type="button"
-            variant="ghost"
-            size="sm"
-            className="px-1.5 text-text-faint hover:text-danger"
-            aria-label={`删除 ${run.id}`}
-            title={`删除 ${run.id}`}
-            onClick={(event) => {
-              event.stopPropagation()
-              onDelete()
-            }}
-          >
-            <svg aria-hidden viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" className="h-4 w-4">
-              <path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v5M14 11v5" strokeLinecap="round" strokeLinejoin="round" />
-            </svg>
-          </Button>
-        )}
       </div>
     </div>
   )
@@ -195,23 +171,6 @@ export function RunsView({ runs, providers, benchmarks }: RunsViewProps) {
   const order = (searchParams.get('order') ?? 'desc') as SortOrder
 
   const [selected, setSelected] = useState<Set<string>>(new Set())
-  const [collapsed, setCollapsed] = useState<Set<string>>(new Set())
-  const [deleteIds, setDeleteIds] = useState<string[] | null>(null)
-  const removeRuns = useDeleteRuns()
-
-  useEffect(() => {
-    const available = new Set(runs.map((run) => run.id))
-    setSelected((current) => {
-      const next = new Set([...current].filter((id) => available.has(id)))
-      return next.size === current.size ? current : next
-    })
-    setDeleteIds((current) => {
-      if (current === null) return current
-      const next = current.filter((id) => available.has(id))
-      if (next.length === current.length) return current
-      return next.length > 0 ? next : null
-    })
-  }, [runs])
 
   function toggleRun(id: string) {
     setSelected((prev) => {
@@ -275,25 +234,11 @@ export function RunsView({ runs, providers, benchmarks }: RunsViewProps) {
       ),
     [runs, providerFilter, benchmarkFilter, statusFilter, sort, order],
   )
-  const groups = useMemo(() => {
-    const map = new Map<string, Run[]>()
-    for (const run of visible) {
-      const list = map.get(run.provider_id) ?? []
-      list.push(run)
-      map.set(run.provider_id, list)
-    }
-    return [...map.entries()].map(([providerId, items]) => ({
-      providerId,
-      provider: providerById.get(providerId),
-      runs: items,
-    }))
-  }, [visible, providerById])
   const hasFilter =
     providerFilter !== '' || benchmarkFilter !== '' || statusFilter !== ''
 
   const selectedList = [...selected]
   const canCompare = selectedList.length === 2
-  const canDelete = selectedList.length >= 1
 
   return (
     <div>
@@ -400,47 +345,22 @@ export function RunsView({ runs, providers, benchmarks }: RunsViewProps) {
             <span className="text-right">耗时</span>
             <span>状态</span>
           </div>
-          {groups.map((group) => (
-            <section key={group.providerId} data-testid="run-provider-group">
-              <Button
-                type="button"
-                variant="ghost"
-                aria-expanded={!collapsed.has(group.providerId)}
-                className="w-full justify-start border-b border-line-soft px-2.5 py-2"
-                onClick={() => setCollapsed((current) => {
-                  const next = new Set(current)
-                  if (next.has(group.providerId)) next.delete(group.providerId)
-                  else next.add(group.providerId)
-                  return next
-                })}
-              >
-                <span className="font-semibold text-text-strong">
-                  {group.provider?.name ?? group.providerId}
-                </span>
-                <span className="text-text-dim">{group.provider?.model}</span>
-                <span className="ml-auto font-mono text-xs text-text-faint">
-                  {group.runs.length} Runs
-                </span>
-              </Button>
-              {!collapsed.has(group.providerId) && group.runs.map((run) => {
-                const benchmark = benchmarkById.get(run.benchmark_id)
-                return (
-                  <RunRow
-                    key={run.id}
-                    run={run}
-                    providerName={group.provider?.name ?? run.provider_id}
-                    providerModel={group.provider?.model ?? '—'}
-                    benchmarkName={benchmark?.name ?? run.benchmark_id}
-                    benchmarkTasks={benchmark?.task_count ?? null}
-                    selected={selected.has(run.id)}
-                    selectable={run.status !== 'queued' && run.status !== 'running'}
-                    onToggle={() => toggleRun(run.id)}
-                    onDelete={() => setDeleteIds([run.id])}
-                  />
-                )
-              })}
-            </section>
-          ))}
+          {visible.map((run) => {
+            const provider = providerById.get(run.provider_id)
+            const benchmark = benchmarkById.get(run.benchmark_id)
+            return (
+              <RunRow
+                key={run.id}
+                run={run}
+                providerName={provider?.name ?? run.provider_id}
+                providerModel={provider?.model ?? '—'}
+                benchmarkName={benchmark?.name ?? run.benchmark_id}
+                benchmarkTasks={benchmark?.task_count ?? null}
+                selected={selected.has(run.id)}
+                onToggle={() => toggleRun(run.id)}
+              />
+            )
+          })}
         </div>
       )}
 
@@ -455,7 +375,7 @@ export function RunsView({ runs, providers, benchmarks }: RunsViewProps) {
           className="text-[12.5px] text-text-dim"
           data-testid="runs-selected"
         >
-          已选 <b className="font-medium text-text-strong">{selected.size}</b>
+          已选 <b className="font-medium text-text-strong">{selected.size}</b>/2
         </span>
         <span className="text-[11.5px] text-text-faint">
           选择两个 run 进行对比
@@ -472,28 +392,7 @@ export function RunsView({ runs, providers, benchmarks }: RunsViewProps) {
             对比
           </Button>
         )}
-        <Button
-          type="button"
-          variant="danger"
-          disabled={!canDelete}
-          onClick={() => setDeleteIds(selectedList)}
-        >
-          批量删除
-        </Button>
       </div>
-      <DeleteRunDialog
-        open={deleteIds !== null}
-        runs={runs.filter((run) => deleteIds?.includes(run.id))}
-        providers={providers}
-        benchmarks={benchmarks}
-        onClose={() => setDeleteIds(null)}
-        onConfirm={async () => {
-          if (!deleteIds) return
-          await removeRuns.mutateAsync(deleteIds)
-          setSelected(new Set())
-          setDeleteIds(null)
-        }}
-      />
     </div>
   )
 }

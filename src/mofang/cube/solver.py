@@ -151,8 +151,6 @@ class RubikTwoPhaseClient:
                         pass
                 self._discard(process)
                 raise SolverError(f"solver worker exited: {stderr}")
-            if self._process is not process:
-                raise SolverError("solver worker was reset during request")
             try:
                 return json.loads(line)
             except json.JSONDecodeError as exc:
