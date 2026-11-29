@@ -99,67 +99,11 @@ export interface BenchmarkDetail extends BenchmarkSummary {
   tasks: Task[]
 }
 
-export interface LeaderboardConfig {
-  solver: SolverMode
-  skill: SkillMode
-  tool_mode: ToolMode
-  require_plan: boolean
-  prompt_version: 'v1' | 'v2-plan'
-}
-
-export interface LeaderboardRow {
-  provider_id: string
-  provider_name: string
-  model: string
-  run_id: string
-  solve_rate: number
-  ci95: [number, number]
-  solved: number
-  tasks: number
-  mean_efficiency: number
-  mean_progress: number
-  protocol_errors: number
-  small_sample: boolean
-  anomaly: string | null
-  anomaly_run_id?: string | null
-}
-
-export interface LeaderboardSingle {
-  view: 'single'
-  config: LeaderboardConfig
-  benchmark: { id: string; name: string; cube: CubeKind; task_count: number }
-  rows: LeaderboardRow[]
-}
-
-export interface LeaderboardMatrixCell {
-  benchmark_id: string
-  run_id: string | null
-  solve_rate: number | null
-  solved: number | null
-  tasks: number
-  anomaly: string | null
-  anomaly_run_id?: string | null
-}
-
-export interface LeaderboardMatrix {
-  view: 'matrix'
-  config: LeaderboardConfig
-  benchmarks: Array<{ id: string; name: string; cube: CubeKind; task_count: number }>
-  rows: Array<{
-    provider_id: string
-    provider_name: string
-    model: string
-    cells: LeaderboardMatrixCell[]
-  }>
-}
-
-export type BandId = 'entry' | 'basic' | 'advanced' | 'challenge'
-
 export interface BenchmarkCreate {
   name: string
   cube: CubeKind
-  bands: BandId[]
-  per_band: number
+  depths: number[]
+  per_depth: number
   seed: number
   solver: 'table' | 'rubik'
 }
@@ -337,14 +281,6 @@ export interface RunCreate {
 export interface RunCreated {
   id: string
   provider_id: string
-}
-
-export interface RunDeleteRequest {
-  run_ids: string[]
-}
-
-export interface RunDeleteResult {
-  deleted: number
 }
 
 // Harness 自检（POST /api/benchmarks/:id/selfcheck）

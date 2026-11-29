@@ -22,86 +22,23 @@ test('provider → benchmark → live run → result → replay', async ({
   await expect(page.getByText('支持 tool calling')).toBeVisible()
 
   await page.goto('/benchmarks')
-  await page.getByRole('button', { name: /快速冒烟/ }).click()
-  await expect(page.getByLabel('名称')).toHaveValue('2x2 快速冒烟')
   await page.getByLabel('名称').fill('e2e')
-  await page.getByLabel('seed').fill('104')
+  await page.getByLabel('深度 1', { exact: true }).check()
+  await page.getByLabel('每档题数').fill('1')
+  await page.getByLabel('seed').fill('3')
   await page.getByRole('button', { name: '生成基准集' }).click()
   // 首次生成含 solver 建表（冷启动实测 ~4.6s），5s 阈值会临界 flake；放宽到 15s。
-  await expect(page).toHaveURL(/\/benchmarks\/e2e-2x2-104-/, {
-    timeout: 15_000,
-  })
-  await expect(page.getByTestId('benchmark-task-row')).toHaveCount(4)
+  await expect(page).toHaveURL(/\/benchmarks\/e2e-2x2-3$/, { timeout: 15_000 })
+  await expect(page.getByTestId('benchmark-task-row')).toHaveCount(1)
 
   await page
     .getByRole('link', { name: '用此题集新建 run' })
     .click()
   await expect(page).toHaveURL(
-    /\/runs\/new\?benchmark=e2e-2x2-104-/,
-  )
-  const benchmarkId = decodeURIComponent(
-    new URL(page.url()).searchParams.get('benchmark') ?? '',
-  )
-  expect(benchmarkId).toMatch(/^e2e-2x2-104-/)
-
-  const benchmark = await page.evaluate(async (id) => {
-    const response = await fetch(`/api/benchmarks/${encodeURIComponent(id)}`)
-    if (!response.ok) {
-      throw new Error(`benchmark detail HTTP ${response.status}`)
-    }
-    return response.json() as Promise<{
-      tasks: Array<{ id: string; scramble: string[] }>
-    }>
-  }, benchmarkId)
-  const target = benchmark.tasks.find(
-    (task) => task.scramble.length === 1 && task.scramble[0] === "R'",
-  )
-  if (!target) {
-    throw new Error('seed 104 must generate the deterministic R-prime task')
-  }
-  expect(benchmark.tasks[0]?.id).toBe(target.id)
-  await expect(
-    page.getByTestId('newrun-tasks').getByRole('checkbox', { checked: true }),
-  ).toHaveCount(4)
-  await page.getByLabel('max_moves').fill('8')
-  await expect(page.getByLabel('max_moves')).toHaveValue('8')
-  await page.getByLabel('max_tool_calls').fill('8')
-  await expect(page.getByLabel('max_tool_calls')).toHaveValue('8')
-  await page.getByLabel('max_seconds').fill('30')
-  await expect(page.getByLabel('max_seconds')).toHaveValue('30')
-  await page.getByLabel('turn_timeout').fill('10')
-  await expect(page.getByLabel('turn_timeout')).toHaveValue('10')
-
-  const configuredBudget = {
-    max_moves: 8,
-    max_tool_calls: 8,
-    max_tokens: 300_000,
-    max_seconds: 30,
-    turn_timeout: 10,
-  }
-  const createRunRequest = page.waitForRequest(
-    (request) =>
-      request.method() === 'POST' &&
-      new URL(request.url()).pathname === '/api/runs',
+    /\/runs\/new\?benchmark=e2e-2x2-3/,
   )
   await page.getByRole('button', { name: '启动 run' }).click()
-  expect((await createRunRequest).postDataJSON().budget).toEqual(
-    configuredBudget,
-  )
   await expect(page).toHaveURL(/\/runs\/[0-9a-f]+$/)
-  const runId = new URL(page.url()).pathname.split('/').at(-1) ?? ''
-  expect(runId).toMatch(/^[0-9a-f]+$/)
-  const runDetail = await page.evaluate(async (id) => {
-    const response = await fetch(`/api/runs/${encodeURIComponent(id)}`)
-    if (!response.ok) {
-      throw new Error(`run detail HTTP ${response.status}`)
-    }
-    return response.json() as Promise<{
-      run: { id: string; budget: Record<string, number | null> }
-    }>
-  }, runId)
-  expect(runDetail.run.id).toBe(runId)
-  expect(runDetail.run.budget).toEqual({ ...configuredBudget, max_usd: null })
   await expect(page.getByTestId('cube-canvas')).toBeVisible()
   await expect(page.getByTestId('thinking-panel')).toBeVisible({
     timeout: 15_000,
@@ -136,46 +73,9 @@ test('provider → benchmark → live run → result → replay', async ({
   }
 
   await expect(page.getByTestId('run-status')).toContainText('已完成', {
-    timeout: 60_000,
+    timeout: 30_000,
   })
-  await expect(page.getByTestId('run-result')).toContainText('已解出1 / 4')
-  await expect(page.getByTestId('run-result')).toContainText('部分结果否')
-
-  const report = await page.evaluate(async (id) => {
-    const response = await fetch(`/api/runs/${encodeURIComponent(id)}/report`)
-    if (!response.ok) {
-      throw new Error(`run report HTTP ${response.status}`)
-    }
-    return response.json() as Promise<{
-      run_id: string
-      partial: boolean
-      attribution: {
-        env: number
-        model: number
-        codes: Record<string, number>
-      }
-      episodes: Array<{ status: string; moves_used: number }>
-    }>
-  }, runId)
-  expect(report.run_id).toBe(runId)
-  expect(report.partial).toBe(false)
-  expect(report.episodes).toHaveLength(4)
-  expect(report.episodes.map((episode) => episode.status)).toEqual([
-    'solved',
-    'budget_exceeded',
-    'budget_exceeded',
-    'budget_exceeded',
-  ])
-  for (const episode of report.episodes.filter(
-    (item) => item.status === 'budget_exceeded',
-  )) {
-    expect(episode.moves_used).toBe(8)
-  }
-  expect(report.attribution).toMatchObject({
-    env: 0,
-    model: 3,
-    codes: { budget_exceeded: 3 },
-  })
+  await expect(page.getByTestId('run-result')).toContainText('1 / 1')
 
   const [download] = await Promise.all([
     page.waitForEvent('download'),
@@ -243,36 +143,4 @@ test('provider → benchmark → live run → result → replay', async ({
   await expect(page.getByRole('button', { name: '暂停' })).toBeVisible()
   await page.keyboard.press(' ')
   await expect(page.getByRole('button', { name: '播放' })).toBeVisible()
-
-  // 严格排行榜：使用本次 Run 实际的 v2-plan Harness 配置筛选有效成绩。
-  await page.goto('/leaderboard')
-  await expect(page.getByRole('button', { name: '单题集排名' })).toBeVisible()
-  await page.getByLabel('题集筛选').selectOption(benchmarkId)
-  await page.getByLabel('要求先提交计划').check()
-  const boardRow = page.getByTestId('leaderboard-row')
-  await expect(boardRow).toHaveCount(1)
-  await expect(boardRow.getByRole('cell').nth(2)).toContainText('25%')
-  await expect(boardRow.getByText('1/4', { exact: true })).toBeVisible()
-  await expect(boardRow.getByText('小样本 N<10', { exact: true })).toBeVisible()
-  await expect(boardRow.getByRole('link')).toHaveAttribute(
-    'href',
-    `/runs/${encodeURIComponent(runId)}`,
-  )
-  await page.getByRole('button', { name: '全部题集矩阵' }).click()
-  const matrix = page.getByTestId('leaderboard-matrix')
-  await expect(matrix).toBeVisible()
-  const matrixRow = page.getByTestId('leaderboard-matrix-row')
-  await expect(matrixRow).toHaveCount(1)
-  const matrixScore = matrixRow.getByRole('link', { name: '25% · 1/4' })
-  await expect(matrixScore).toBeVisible()
-  await expect(matrixScore).toHaveAttribute(
-    'href',
-    `/runs/${encodeURIComponent(runId)}`,
-  )
-
-  await page.goto('/runs')
-  const row = page.getByTestId('run-row').filter({ hasText: 'e2e' }).first()
-  await row.getByRole('button', { name: /删除/ }).click()
-  await page.getByRole('dialog').getByRole('button', { name: '确认删除' }).click()
-  await expect(page.getByTestId('run-row').filter({ hasText: 'e2e' })).toHaveCount(0)
 })

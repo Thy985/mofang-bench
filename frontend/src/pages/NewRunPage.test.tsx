@@ -1,4 +1,3 @@
-import type { ReactNode } from 'react'
 import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
@@ -162,13 +161,6 @@ function renderView(props: Partial<typeof viewProps> = {}) {
     <MemoryRouter>
       <NewRunView {...viewProps} {...props} />
     </MemoryRouter>,
-  )
-}
-
-function renderRunsView(ui: ReactNode) {
-  const client = new QueryClient()
-  return render(
-    <QueryClientProvider client={client}>{ui}</QueryClientProvider>,
   )
 }
 
@@ -599,7 +591,7 @@ describe('NewRunView', () => {
 
 describe('RunsView', () => {
   it('maps provider and benchmark names', () => {
-    renderRunsView(
+    render(
       <MemoryRouter>
         <RunsView
           runs={[run]}
@@ -614,7 +606,7 @@ describe('RunsView', () => {
 
   // provider/benchmark 被删后列表仍要能打开；id 里的 # 不编码会被 Link 当成 hash
   it('falls back to the raw ids and encodes the row link', () => {
-    renderRunsView(
+    render(
       <MemoryRouter>
         <RunsView
           runs={[
@@ -640,7 +632,7 @@ describe('RunsView', () => {
   })
 
   it('renders the run card with eyebrow and core fields', () => {
-    renderRunsView(
+    render(
       <MemoryRouter>
         <RunsView
           runs={[run]}
@@ -662,7 +654,7 @@ describe('RunsView', () => {
 
   // solve_rate 用后端独有值（1/2 本地算会得 50%），确保前端不自行计算
   it('shows the backend solve rate only when totals exist', () => {
-    renderRunsView(
+    render(
       <MemoryRouter>
         <RunsView
           runs={[
@@ -873,7 +865,7 @@ describe('RunsPage', () => {
   })
 
   it('RunsView 空数据渲染 EmptyState 与引导链接', () => {
-    renderRunsView(
+    render(
       <MemoryRouter>
         <RunsView runs={[]} providers={[]} benchmarks={[]} />
       </MemoryRouter>,
