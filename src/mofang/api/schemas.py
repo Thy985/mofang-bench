@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import Any, Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 
 class ProviderCreate(BaseModel):
@@ -39,12 +39,16 @@ class ProviderOut(BaseModel):
 
 
 class BenchmarkCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     name: str = Field(min_length=1)
     cube: Literal["2x2", "3x3"]
-    depths: list[int] = Field(default_factory=lambda: [1, 2, 3])
-    per_depth: int = Field(default=2, ge=1)
-    seed: int = 42
-    solver: Literal["table", "rubik"] = "table"
+    bands: list[Literal["entry", "basic", "advanced", "challenge"]] = Field(
+        default_factory=lambda: ["entry", "basic", "advanced", "challenge"]
+    )
+    per_band: int = Field(default=3, ge=1)
+    seed: int
+    solver: Literal["table", "rubik"]
 
 
 class BenchmarkOut(BaseModel):
@@ -79,6 +83,14 @@ class RunCreate(BaseModel):
     skill: Literal["none", "ortega", "lbl"] = "none"
     params: dict[str, Any] = Field(default_factory=dict)
     budget: dict[str, Any] = Field(default_factory=dict)
+
+
+class RunDeleteRequest(BaseModel):
+    run_ids: list[str] = Field(min_length=1)
+
+
+class RunDeleteResult(BaseModel):
+    deleted: int
 
 
 class RunOut(BaseModel):
